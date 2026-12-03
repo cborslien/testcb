@@ -1,0 +1,106 @@
+terraform {
+  required_version = ">= 1.5.0"
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 6.0"
+    }
+  }
+}
+
+variable "project_id" {
+  description = "Google Cloud project ID"
+  type        = string
+}
+
+variable "region" {
+  description = "Google Cloud region"
+  type        = string
+  default     = "us-central1"
+}
+
+variable "zone" {
+  description = "Google Cloud zone"
+  type        = string
+  default     = "us-central1-a"
+}
+
+variable "machine_type" {
+  description = "Compute Engine machine type"
+  type        = string
+  default     = "e2-standard-2"
+}
+
+variable "rdp_source_cidr" {
+  description = "Public IP range allowed to connect over RDP, e.g. 203.0.113.10/32"
+  type        = string
+}
+
+provider "google" {
+  project = var.project_id
+  region  = var.region
+  zone    = var.zone
+}
+
+data "google_compute_network" "default" {
+  name = "default"
+}
+
+data "google_compute_image" "windows_2025" {
+  project = "windows-cloud"
+  family  = "windows-2025"
+}
+
+resource "google_compute_firewall" "allow_rdp" {
+  name    = "windows-2025-allow-rdp"
+  network = data.google_compute_network.default.self_link
+
+  allow {
+    protocol = "tcp"
+    ports    = ["3389"]
+  }
+
+  source_ranges = [var.rdp_source_cidr]
+  target_tags   = ["windows-2025"]
+}
+
+resource "google_compute_instance" "windows_2025" {
+  name         = "windows-2025"
+  machine_type = var.machine_type
+  zone         = var.zone
+  tags         = ["windows-2025"]
+
+  boot_disk {
+    initialize_params {
+      image = data.google_compute_image.windows_2025.self_link
+      size  = 50
+      type  = "pd-balanced"
+    }
+  }
+
+  network_interface {
+    network = data.google_compute_network.default.self_link
+
+    access_config {
+      # Assigns an ephemeral external IP.
+    }
+  }
+
+  scheduling {
+    automatic_restart   = true
+    on_host_maintenance = "MIGRATE"
+  }
+}
+
+output "instance_name" {
+  value = google_compute_instance.windows_2025.name
+}
+
+output "external_ip" {
+  value = google_compute_instance.windows_2025.network_interface[0].access_config[0].nat_ip
+}
+
+output "get_windows_credentials_command" {
+  value = "gcloud compute reset-windows-password ${google_compute_instance.windows_2025.name} --zone=${var.zone} --user=YOUR_USERNAME --project=${var.project_id}"
+}
